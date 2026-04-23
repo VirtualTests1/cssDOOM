@@ -1,76 +1,108 @@
 /**
- * Per-frame HUD updates via CSS custom properties on #status.
+ * HUD updates via event subscription from stateManager.
  *
  * All HUD values (health, armor, ammo, face row, per-type ammo counts and
  * maximums) are set as custom properties on the #status container. CSS then
  * inherits these down to the digit elements, which use calc() to derive
- * individual digit sprite offsets. This keeps all per-element rendering in
- * CSS — JavaScript only touches one DOM element per frame.
+ * individual digit sprite offsets.
+ *
+ * This module subscribes to state changes via stateManager.subscribe() and
+ * only updates the DOM when relevant values actually change, eliminating
+ * per-frame polling.
  */
 
-import { state } from '../game/state.js';
+import { state, stateManager } from '../game/state.js';
 import { dom } from './dom.js';
 import { WEAPONS } from '../game/constants.js';
 
 const AMMO_TYPES = ['bullets', 'shells', 'rockets', 'cells'];
 
-// Previous values — only touch the DOM when something changes
-let prev = {
-    ammo: -1, health: -1, armor: -1, faceRow: -1,
-    bullets: -1, shells: -1, rockets: -1, cells: -1,
-    maxBullets: -1, maxShells: -1, maxRockets: -1, maxCells: -1,
-};
+let _subscriptions = [];
+let _initialized = false;
 
-// Pre-built class name strings to avoid per-frame template literal allocation
 const WEAPON_CLASSES = { 2: 'has-weapon-2', 3: 'has-weapon-3', 4: 'has-weapon-4', 5: 'has-weapon-5', 6: 'has-weapon-6', 7: 'has-weapon-7' };
 
-export function updateHud() {
-    const style = dom.status.style;
+function _updateCurrentAmmo() {
     const weapon = WEAPONS[state.currentWeapon];
     const currentAmmo = weapon.ammoType ? Math.round(state.ammo[weapon.ammoType]) : 0;
+    dom.status.style.setProperty('--ammo', currentAmmo);
+}
+
+function _updateHealth() {
     const currentHealth = Math.round(state.health);
+    dom.status.style.setProperty('--health', currentHealth);
+
+    const faceRow = currentHealth >= 80 ? 0 : currentHealth >= 60 ? 1 : currentHealth >= 40 ? 2 : currentHealth >= 20 ? 3 : 4;
+    dom.status.style.setProperty('--face-row', faceRow);
+}
+
+function _updateArmor() {
     const currentArmor = Math.round(state.armor);
+    dom.status.style.setProperty('--armor', currentArmor);
+}
 
-    if (currentAmmo !== prev.ammo) {
-        prev.ammo = currentAmmo;
-        style.setProperty('--ammo', currentAmmo);
-    }
+function _updateAmmoType(type) {
+    const cur = Math.round(state.ammo[type]);
+    dom.status.style.setProperty(`--ammo-${type}`, cur);
 
-    if (currentHealth !== prev.health) {
-        prev.health = currentHealth;
-        style.setProperty('--health', currentHealth);
+    const max = state.maxAmmo[type];
+    dom.status.style.setProperty(`--max-${type}`, max);
+}
 
-        const faceRow = currentHealth >= 80 ? 0 : currentHealth >= 60 ? 1 : currentHealth >= 40 ? 2 : currentHealth >= 20 ? 3 : 4;
-        if (faceRow !== prev.faceRow) {
-            prev.faceRow = faceRow;
-            style.setProperty('--face-row', faceRow);
-        }
-    }
-
-    if (currentArmor !== prev.armor) {
-        prev.armor = currentArmor;
-        style.setProperty('--armor', currentArmor);
-    }
-
-    // Per-type ammo counts and maximums
-    for (const type of AMMO_TYPES) {
-        const cur = Math.round(state.ammo[type]);
-        if (cur !== prev[type]) {
-            prev[type] = cur;
-            style.setProperty(`--ammo-${type}`, cur);
-        }
-
-        const max = state.maxAmmo[type];
-        const maxKey = `max${type[0].toUpperCase()}${type.slice(1)}`;
-        if (max !== prev[maxKey]) {
-            prev[maxKey] = max;
-            style.setProperty(`--max-${type}`, max);
-        }
-    }
-
-    // Weapon ownership
+function _updateWeaponOwnership() {
     for (let weaponSlot = 2; weaponSlot <= 7; weaponSlot++) {
         dom.renderer.classList.toggle(WEAPON_CLASSES[weaponSlot], state.ownedWeapons.has(weaponSlot));
+    }
+}
+
+function _setupSubscriptions() {
+    _subscriptions.push(
+        stateManager.subscribe('health', _updateHealth),
+        stateManager.subscribe('armor', _updateArmor),
+        stateManager.subscribe('currentWeapon', () => {
+            _updateCurrentAmmo();
+        }),
+        stateManager.subscribe('ownedWeapons', _updateWeaponOwnership)
+    );
+
+    for (const type of AMMO_TYPES) {
+        _subscriptions.push(
+            stateManager.subscribe(`ammo.${type}`, () => {
+                _updateAmmoType(type);
+                _updateCurrentAmmo();
+            }),
+            stateManager.subscribe(`maxAmmo.${type}`, () => {
+                _updateAmmoType(type);
+            })
+        );
+    }
+}
+
+function _clearSubscriptions() {
+    for (const unsub of _subscriptions) {
+        unsub();
+    }
+    _subscriptions = [];
+}
+
+export function initHud() {
+    if (_initialized) return;
+
+    _updateHealth();
+    _updateArmor();
+    _updateCurrentAmmo();
+    _updateWeaponOwnership();
+    for (const type of AMMO_TYPES) {
+        _updateAmmoType(type);
+    }
+
+    _setupSubscriptions();
+    _initialized = true;
+}
+
+export function updateHud() {
+    if (!_initialized) {
+        initHud();
     }
 }
 
@@ -79,4 +111,9 @@ export function clearWeaponSlots() {
         'has-weapon-2', 'has-weapon-3', 'has-weapon-4',
         'has-weapon-5', 'has-weapon-6', 'has-weapon-7'
     );
+}
+
+export function shutdownHud() {
+    _clearSubscriptions();
+    _initialized = false;
 }

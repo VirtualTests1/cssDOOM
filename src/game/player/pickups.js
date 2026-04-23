@@ -20,7 +20,7 @@ import {
     POWERUP_DURATION,
 } from '../constants.js';
 
-import { state } from '../state.js';
+import { state, stateManager } from '../state.js';
 import { equipWeapon } from '../entities/weapons.js';
 import { playSound } from '../../audio/audio.js';
 import * as renderer from '../../renderer/index.js';
@@ -40,7 +40,7 @@ export function checkPickups() {
         if (distanceSquared < PICKUP_RANGE * PICKUP_RANGE) {
             const keyColor = KEY_TYPES[thing.type];
             if (keyColor) {
-                state.collectedKeys.add(keyColor);
+                stateManager.addCollectedKey(keyColor);
                 renderer.collectKey(keyColor);
                 thing.collected = true;
                 renderer.collectItem(index);
@@ -55,21 +55,21 @@ export function checkPickups() {
                     // Based on: linuxdoom-1.10/p_inter.c:P_GiveBody() — bonuses cap at 200
                     const healthCap = (thing.type === 2013 || thing.type === 2014) ? 200 : MAX_HEALTH;
                     if (state.health >= healthCap) continue;
-                    state.health = Math.min(healthCap, state.health + effect.amount);
+                    stateManager.setHealth(Math.min(healthCap, state.health + effect.amount));
                 } else if (effect.statType === 'armor') {
                     if (effect.armorClass && effect.armorClass > 0) {
                         // Green/Blue Armor: P_GiveArmor — skip if current armor >= armorClass * 100
                         // Green (class 1): skip if armor >= 100
                         // Blue (class 2): skip if armor >= 200
                         if (state.armor >= effect.armorClass * 100) continue;
-                        state.armor = effect.amount;
-                        state.armorType = effect.armorClass;
+                        stateManager.setArmor(effect.amount, effect.armorClass);
                     } else {
                         // Armor Bonus (2015): just adds 1 point, caps at MAX_ARMOR (200)
                         // Gives class 1 if player has no armor type yet
                         if (state.armor >= MAX_ARMOR) continue;
-                        state.armor = Math.min(MAX_ARMOR, state.armor + effect.amount);
-                        if (!state.armorType) state.armorType = 1;
+                        const newArmor = Math.min(MAX_ARMOR, state.armor + effect.amount);
+                        const newArmorType = !state.armorType ? 1 : state.armorType;
+                        stateManager.setArmor(newArmor, newArmorType);
                     }
                 } else if (effect.statType === 'ammo') {
                     const ammoType = effect.ammoType;
@@ -77,7 +77,7 @@ export function checkPickups() {
                     // Based on: linuxdoom-1.10/p_inter.c — skill 1 & 5 double ammo pickups
                     const amount = (state.skillLevel === 1 || state.skillLevel === 5)
                         ? effect.amount * 2 : effect.amount;
-                    state.ammo[ammoType] = Math.min(state.maxAmmo[ammoType], state.ammo[ammoType] + amount);
+                    stateManager.setAmmo(ammoType, Math.min(state.maxAmmo[ammoType], state.ammo[ammoType] + amount));
                 } else if (effect.statType === 'powerup') {
                     activatePowerup(effect.powerup);
                 }
@@ -89,15 +89,15 @@ export function checkPickups() {
 
             const weaponPickup = WEAPON_PICKUPS[thing.type];
             if (weaponPickup) {
-                state.ownedWeapons.add(weaponPickup.slot);
+                stateManager.addOwnedWeapon(weaponPickup.slot);
                 equipWeapon(weaponPickup.slot);
                 if (weaponPickup.ammoType) {
                     const amount = (state.skillLevel === 1 || state.skillLevel === 5)
                         ? weaponPickup.amount * 2 : weaponPickup.amount;
-                    state.ammo[weaponPickup.ammoType] = Math.min(
+                    stateManager.setAmmo(weaponPickup.ammoType, Math.min(
                         state.maxAmmo[weaponPickup.ammoType],
                         state.ammo[weaponPickup.ammoType] + amount
-                    );
+                    ));
                 }
             }
 
@@ -105,15 +105,15 @@ export function checkPickups() {
             // Doubles max ammo capacity and gives one clip of each ammo type.
             if (thing.type === 8) {
                 if (!state.hasBackpack) {
-                    state.hasBackpack = true;
+                    stateManager.set('hasBackpack', true);
                     for (const type in MAX_AMMO) {
-                        state.maxAmmo[type] = MAX_AMMO[type] * 2;
+                        stateManager.setMaxAmmo(type, MAX_AMMO[type] * 2);
                     }
                 }
                 const doubleAmmo = state.skillLevel === 1 || state.skillLevel === 5;
-                state.ammo.bullets = Math.min(state.maxAmmo.bullets, state.ammo.bullets + (doubleAmmo ? 20 : 10));
-                state.ammo.shells  = Math.min(state.maxAmmo.shells,  state.ammo.shells  + (doubleAmmo ? 8 : 4));
-                state.ammo.rockets = Math.min(state.maxAmmo.rockets, state.ammo.rockets + (doubleAmmo ? 2 : 1));
+                stateManager.setAmmo('bullets', Math.min(state.maxAmmo.bullets, state.ammo.bullets + (doubleAmmo ? 20 : 10)));
+                stateManager.setAmmo('shells',  Math.min(state.maxAmmo.shells,  state.ammo.shells  + (doubleAmmo ? 8 : 4)));
+                stateManager.setAmmo('rockets', Math.min(state.maxAmmo.rockets, state.ammo.rockets + (doubleAmmo ? 2 : 1)));
             }
 
             if (PICKUPS.has(thing.type)) {
@@ -156,12 +156,12 @@ function triggerPickupFlash() {
  * Based on: linuxdoom-1.10/p_inter.c:P_TouchSpecialThing() powerup cases
  */
 function activatePowerup(name) {
-    state.powerups[name] = POWERUP_DURATION[name];
+    stateManager.setPowerup(name, POWERUP_DURATION[name]);
     renderer.showPowerup(name);
 
     if (name === 'berserk') {
         // Berserk gives +100 health (capped at 100) and auto-switches to fist
-        state.health = Math.max(state.health, 100);
+        stateManager.setHealth(Math.max(state.health, 100));
         equipWeapon(1);
     }
 }
@@ -175,18 +175,22 @@ function activatePowerup(name) {
  * where the effect blinks before expiring).
  */
 export function updatePowerups(deltaTime) {
-    for (const name in state.powerups) {
+    const powerupNames = Object.keys(state.powerups);
+    for (const name of powerupNames) {
+        if (state.powerups[name] === undefined) continue;
         if (state.powerups[name] === Infinity) continue;
-        state.powerups[name] -= deltaTime;
+
+        const newDuration = state.powerups[name] - deltaTime;
+        stateManager.setPowerup(name, newDuration);
 
         // Flicker warning in the last 4 seconds
-        if (state.powerups[name] <= 4 && state.powerups[name] > 0) {
-            const visible = Math.floor(state.powerups[name] * 8) % 2 === 0;
+        if (newDuration <= 4 && newDuration > 0) {
+            const visible = Math.floor(newDuration * 8) % 2 === 0;
             renderer.flickerPowerup(name, visible);
         }
 
-        if (state.powerups[name] <= 0) {
-            delete state.powerups[name];
+        if (newDuration <= 0) {
+            stateManager.removePowerup(name);
             renderer.hidePowerup(name);
         }
     }

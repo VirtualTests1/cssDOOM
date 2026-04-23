@@ -2,7 +2,7 @@
  * Player weapon equipping, firing, hit detection, and rocket projectiles.
  */
 
-import { state } from '../state.js';
+import { state, stateManager } from '../state.js';
 import {
     WEAPONS, SHOOTABLE, EYE_HEIGHT,
     PLAYER_ROCKET_SPEED, PLAYER_ROCKET_RADIUS,
@@ -32,8 +32,10 @@ export function equipWeapon(slot) {
     const weapon = WEAPONS[slot];
     if (!weapon || !state.ownedWeapons.has(slot)) return;
 
-    state.isFiring = false;
-    state.currentWeapon = slot;
+    stateManager.batch(() => {
+        stateManager.set('isFiring', false);
+        stateManager.setCurrentWeapon(slot);
+    });
     renderer.switchWeapon(weapon.name, weapon.fireRate);
 }
 
@@ -76,8 +78,10 @@ export function fireWeapon() {
     if (weapon.ammoType && state.ammo[weapon.ammoType] < weapon.ammoPerShot) return;
 
     // Deduct ammo cost for this shot
-    if (weapon.ammoType) state.ammo[weapon.ammoType] -= weapon.ammoPerShot;
-    state.isFiring = true;
+    if (weapon.ammoType) {
+        stateManager.setAmmo(weapon.ammoType, state.ammo[weapon.ammoType] - weapon.ammoPerShot);
+    }
+    stateManager.set('isFiring', true);
 
     playSound(weapon.sound);
 
@@ -99,7 +103,9 @@ export function fireWeapon() {
                 stopAutoFire();
                 return;
             }
-            if (weapon.ammoType) state.ammo[weapon.ammoType] -= weapon.ammoPerShot;
+            if (weapon.ammoType) {
+                stateManager.setAmmo(weapon.ammoType, state.ammo[weapon.ammoType] - weapon.ammoPerShot);
+            }
             playSound(weapon.sound);
             checkWeaponHit();
             alertNearbyEnemies();
@@ -108,7 +114,7 @@ export function fireWeapon() {
         // Non-continuous weapons: re-allow firing after the fire rate elapses.
         // If the fire button is still held, immediately fire again.
         setTimeout(() => {
-            state.isFiring = false;
+            stateManager.set('isFiring', false);
             if (input.fireHeld) fireWeapon();
         }, weapon.fireRate);
     }
@@ -123,7 +129,7 @@ export function stopAutoFire() {
         clearInterval(automaticFireInterval);
         automaticFireInterval = null;
         renderer.stopFiring();
-        state.isFiring = false;
+        stateManager.set('isFiring', false);
     }
 }
 

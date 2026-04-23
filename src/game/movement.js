@@ -4,7 +4,7 @@
  */
 
 import { EYE_HEIGHT, MOVE_SPEED, RUN_MULTIPLIER, TURN_SPEED } from './constants.js';
-import { state } from './state.js';
+import { state, stateManager } from './state.js';
 import { canMoveTo, getFloorHeightAt } from './physics.js';
 import { playSound } from '../audio/audio.js';
 import { updatePlayerFromLift } from './mechanics/lifts.js';
@@ -30,17 +30,19 @@ function updateLocation(deltaTime) {
     /* Turning */
 
     // Rate-based turning (keyboard arrows) + absolute turn deltas (mouse, analog sticks)
-    state.playerAngle += input.turn * turnSpeed * deltaTime + input.turnDelta;
+    const newAngle = state.playerAngle + input.turn * turnSpeed * deltaTime + input.turnDelta;
+    let newX = state.playerX;
+    let newY = state.playerY;
 
     /* Moving */
 
     // Forward direction (angle 0 = north = +Y).
-    const forwardX = -Math.sin(state.playerAngle);
-    const forwardY = Math.cos(state.playerAngle);
+    const forwardX = -Math.sin(newAngle);
+    const forwardY = Math.cos(newAngle);
 
     // Strafe direction is perpendicular (90° clockwise from forward).
-    const strafeX = Math.cos(state.playerAngle);
-    const strafeY = Math.sin(state.playerAngle);
+    const strafeX = Math.cos(newAngle);
+    const strafeY = Math.sin(newAngle);
 
     /* Determine desired movement vector */
 
@@ -63,14 +65,19 @@ function updateLocation(deltaTime) {
 
     if (desiredX !== state.playerX || desiredY !== state.playerY) {
         if (canMoveTo(desiredX, desiredY)) {
-            state.playerX = desiredX;
-            state.playerY = desiredY;
+            newX = desiredX;
+            newY = desiredY;
         } else if (canMoveTo(desiredX, state.playerY)) {
-            state.playerX = desiredX;
+            newX = desiredX;
         } else if (canMoveTo(state.playerX, desiredY)) {
-            state.playerY = desiredY;
+            newY = desiredY;
         }
     }
+
+    // Batch position updates to trigger a single playerPosition event
+    stateManager.batch(() => {
+        stateManager.setPlayerPosition(newX, newY, undefined, newAngle);
+    });
 }
 
 function updateMovingState() {
@@ -83,13 +90,18 @@ function updateMovingState() {
 
 function updateHeight() {
     const prevFloorHeight = state.floorHeight;
-    state.floorHeight = getFloorHeightAt(state.playerX, state.playerY);
-    state.playerZ = state.floorHeight + EYE_HEIGHT;
+    const newFloorHeight = getFloorHeightAt(state.playerX, state.playerY);
+    const newPlayerZ = newFloorHeight + EYE_HEIGHT;
+
+    stateManager.batch(() => {
+        stateManager.set('floorHeight', newFloorHeight);
+        stateManager.set('playerZ', newPlayerZ);
+    });
 
     // Based on: linuxdoom-1.10/p_mobj.c:P_ZMovement() — oof on hard landing.
     // DOOM plays sfx_oof when momz < -GRAVITY*8. With gravity=1 unit/tic²,
     // that velocity is reached after falling 32 units (v²=2gh → h=8²/2=32).
-    if (prevFloorHeight - state.floorHeight > 32) {
+    if (prevFloorHeight - newFloorHeight > 32) {
         playSound('DSOOF');
     }
 }

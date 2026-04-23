@@ -3,7 +3,7 @@
  */
 
 import { SECTOR_DAMAGE } from '../constants.js';
-import { state } from '../state.js';
+import { state, stateManager } from '../state.js';
 import { playSound } from '../../audio/audio.js';
 import { pointInPolygon } from '../geometry.js';
 import { forEachSectorAt } from '../spatial-grid.js';
@@ -45,20 +45,20 @@ export function damagePlayer(damageAmount) {
         // If armor can't cover the absorbed amount, it's fully depleted
         if (state.armor <= saved) {
             saved = state.armor;
-            state.armorType = 0;
+            stateManager.set('armorType', 0);
         }
-        state.armor -= saved;
+        stateManager.setArmor(state.armor - saved);
         damageAmount -= saved;
     }
-    state.health -= damageAmount;
+    stateManager.setHealth(state.health - damageAmount);
 
     renderer.triggerFlash('hurt');
     playSound('DSPLPAIN');
 
     if (state.health <= 0) {
-        state.health = 0;
-        state.isDead = true;
-        state.deathTime = performance.now();
+        stateManager.setHealth(0);
+        stateManager.set('isDead', true);
+        stateManager.set('deathTime', performance.now());
         renderer.setPlayerDead(true);
         playSound('DSPLDETH');
     }
@@ -155,25 +155,25 @@ export function checkSectorDamage(deltaTime) {
 
 // Clear transient scene state (called on any map change)
 function clearSceneState() {
-    state.isDead = false;
-    state.isFiring = false;
-    state.sectorDamageTimer = 0;
-    state.things = [];
+    stateManager.set('isDead', false);
+    stateManager.set('isFiring', false);
+    stateManager.set('sectorDamageTimer', 0);
+    stateManager.set('things', []);
     for (let index = 0; index < state.projectiles.length; index++) renderer.removeProjectile(state.projectiles[index].id);
-    state.projectiles = [];
-    state.nextProjectileId = 0;
+    stateManager.set('projectiles', []);
+    stateManager.set('nextProjectileId', 0);
     // Clear all active powerup effects and visuals
     for (const name in state.powerups) {
         renderer.hidePowerup(name);
     }
-    state.powerups = {};
+    stateManager.set('powerups', {});
     renderer.setPlayerDead(false);
 }
 
 // Level transition — keep inventory, clear keys (keys are per-level)
 export function transitionToLevel() {
     clearSceneState();
-    state.collectedKeys.clear();
+    stateManager.clearCollectedKeys();
     renderer.clearKeys();
     equipWeapon(state.currentWeapon);
 }
@@ -181,15 +181,24 @@ export function transitionToLevel() {
 // Full reset — new game or respawn after death
 export function resetGameState() {
     clearSceneState();
-    state.health = 100;
-    state.armor = 0;
-    state.armorType = 0;
-    state.ammo = { bullets: 50, shells: 0, rockets: 0, cells: 0 };
-    state.maxAmmo = { bullets: 200, shells: 50, rockets: 50, cells: 300 };
-    state.hasBackpack = false;
-    state.currentWeapon = 2;
-    state.ownedWeapons = new Set([1, 2]);
-    state.collectedKeys.clear();
+
+    stateManager.batch(() => {
+        stateManager.setHealth(100);
+        stateManager.setArmor(0, 0);
+        stateManager.setAmmo('bullets', 50);
+        stateManager.setAmmo('shells', 0);
+        stateManager.setAmmo('rockets', 0);
+        stateManager.setAmmo('cells', 0);
+        stateManager.setMaxAmmo('bullets', 200);
+        stateManager.setMaxAmmo('shells', 50);
+        stateManager.setMaxAmmo('rockets', 50);
+        stateManager.setMaxAmmo('cells', 300);
+        stateManager.set('hasBackpack', false);
+        stateManager.setCurrentWeapon(2);
+        stateManager.set('ownedWeapons', new Set([1, 2]));
+    });
+
+    stateManager.clearCollectedKeys();
     renderer.clearKeys();
     clearWeaponSlots();
     equipWeapon(state.currentWeapon);
